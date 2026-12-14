@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rPPG Signal Engine — Automated Accuracy &amp; Latency Benchmark</title>
+  <style>
+    body { background: #050912; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 920px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { color: #34d399; font-size: 1.25rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.88rem; }
+    th, td { padding: 0.6rem 0.75rem; border: 1px solid #1e293b; text-align: left; }
+    th { background: #0f172a; color: #38bdf8; }
+    .pass { color: #34d399; font-weight: 700; }
+    .fail { color: #fb7185; font-weight: 700; }
+    pre { background: #0b1220; border: 1px solid #1e293b; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>rPPG Engine Benchmark Suite (POS + CHROM Hybrid)</h1>
+  <p>Evaluates fast-lock latency, motion/drift rejection, variable-FPS resampling, step-response, and zero-reset safety.</p>
+  <div id="summary">Running benchmark...</div>
+  <table>
+    <thead>
+      <tr><th>Scenario</th><th>Duration</th><th>True BPM</th><th>Est. BPM</th><th>Error</th><th>SNR (dB)</th><th>DSP Time</th><th>Status</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <pre id="extra"></pre>
+
+  <script src="../js/rppg-engine.js"></script>
+  <script>
+    (function () {
+      const Engine = window.RPPGEngine;
+
+      function seededRand(seed) {
+        let s = seed >>> 0;
+        return function () {
+          s = (1664525 * s + 1013904223) >>> 0;
+          return s / 4294967296 - 0.5;
+        };
+      }
+
+      function runScenario(opts) {
+        const rng = seededRand(opts.seed || 42);
+        const eng = new Engine();
+        const trueHz = opts.trueBpm / 60.0;
+        let t = 0;
+        const duration = opts.duration || 8.0;
+
+        while (t < duration) {
+          const dt = opts.fpsJitter ? (1 / 30) * (0.75 + (rng() + 0.5) * 0.5) : 1 / 30;
+          t += dt;
+          const phase = 2 * Math.PI * trueHz * t;
+          const pulse = Math.sin(phase) * 0.78 + Math.sin(2 * phase - 0.55) * 0.28;
+          const resp = Math.sin(2 * Math.PI * 0.25 * t) * 0.3;
+          const drift = opts.ambientDrift ? Math.sin(2 * Math.PI * 0.11 * t) * 4.5 + t * 0.4 : 0;
+          const motion = opts.motionAmp ? Math.sin(2 * Math.PI * opts.motionHz * t) * opts.motionAmp : 0;
+          const stepJump = opts.stepJump && t > 3.5 ? 12.0 : 0;
+
+          let r = 176 + pulse * (opts.amp || 0.34) + resp * 0.4 + drift + motion * 1.05 + stepJump + rng() * opts.noise;
+          let g = 132 + pulse * (opts.amp ? opts.amp * 3.0 : 1.08) + resp * 0.4 + drift + motion * 1.00 + stepJump + rng() * opts.noise;
+          let b = 114 + pulse * (opts.amp ? opts.amp * 1.5 : 0.52) + resp * 0.35 + drift + motion * 0.98 + stepJump + rng() * opts.noise;
+          if (opts.quantize8bit) {
+            r = Math.round(r * 10) / 10;
+            g = Math.round(g * 10) / 10;
+            b = Math.round(b * 10) / 10;
+          }
+          eng.pushSample(t, r, g, b, 0);
+        }
+
+        const t0 = performance.now();
+        const res = eng.process();
+        const elapsedMs = performance.now() - t0;
+        const err = Math.abs(res.bpm - opts.trueBpm);
+
+        return {
+          name: opts.name,
+          duration,
+          trueBpm: opts.trueBpm,
+          estBpm: res.bpm,
+          err,
+          snrDb: res.snrDb,
+          elapsedMs,
+          pass: res.ready && err <= 2.0,
+        };
+      }
+
+      const scenarios = [
+        runScenario({ name: 'Fast-Lock (2.2s @ 72 BPM)', duration: 2.2, trueBpm: 72.0, noise: 0.20, seed: 101 }),
+        runScenario({ name: 'Bradycardia + Ambient Drift (54 BPM)', duration: 8.0, trueBpm: 54.0, noise: 0.30, ambientDrift: true, seed: 202 }),
+        runScenario({ name: 'Post-Exercise + Noise (136 BPM)', duration: 8.0, trueBpm: 136.0, noise: 0.40, ambientDrift: true, seed: 303 }),
+        runScenario({ name: 'Head Motion + Exposure Step (78 BPM)', duration: 8.0, trueBpm: 78.0, noise: 0.30, motionAmp: 3.2, motionHz: 1.85, stepJump: true, seed: 404 }),
+        runScenario({ name: 'Variable FPS Jitter 22-34 Hz (84 BPM)', duration: 8.0, trueBpm: 84.0, noise: 0.28, fpsJitter: true, seed: 505 }),
+        runScenario({ name: 'Weak 8-Bit Quantized Signal (66 BPM)', duration: 8.0, trueBpm: 66.0, amp: 0.14, noise: 0.22, quantize8bit: true, seed: 606 }),
+      ];
+
+      const tbody = document.getElementById('rows');
+      scenarios.forEach((s) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${s.name}</td>
+          <td>${s.duration.toFixed(1)}s</td>
+          <td>${s.trueBpm.toFixed(1)}</td>
+          <td>${s.estBpm.toFixed(2)}</td>
+          <td>${s.err.toFixed(2)} BPM</td>
+          <td>${s.snrDb.toFixed(2)}</td>
+          <td>${s.elapsedMs.toFixed(2)} ms</td>
+          <td class="${s.pass ? 'pass' : 'fail'}">${s.pass ? 'PASS' : 'FAIL'}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      // Zero-Reset Check
+      const resetEng = new Engine();
+      for (let i = 0; i < 150; i++) {
+        const t = i / 30;
+        const p = Math.sin(2 * Math.PI * (80 / 60) * t);
+        resetEng.pushSample(t, 175 + p * 0.35, 132 + p * 1.05, 114 + p * 0.5);
+      }
+      const before = resetEng.process();
+      resetEng.reset();
+      const after = resetEng.process();
+      const resetPass = after.bpm === 0 && after.hrvMs === 0 && after.respRpm === 0 && after.confidence === 0 && !after.hasFace;
+
+      const mae = scenarios.reduce((acc, s) => acc + s.err, 0) / scenarios.length;
+      document.getElementById('summary').innerHTML =
+        `<strong>Mean Absolute Error (MAE):</strong> ${mae.toFixed(2)} BPM | <strong>Zero-Reset Check:</strong> <span class="${resetPass ? 'pass' : 'fail'}">${resetPass ? 'PASS' : 'FAIL'}</span>`;
+      document.getElementById('extra').textContent = JSON.stringify({
+        beforeResetBpm: Number(before.bpm.toFixed(2)),
+        afterReset: { bpm: after.bpm, hrvMs: after.hrvMs, respRpm: after.respRpm, confidence: after.confidence, quality: after.quality },
+      }, null, 2);
+    })();
+  </script>
+</body>
+</html>

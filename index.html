@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rPPG Optical Vitals Studio — Clinical Grade</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      background: radial-gradient(circle at 20% 0%, #0b162c 0%, #040811 65%);
+      color: #f8fafc;
+      font-family: 'Inter', sans-serif;
+    }
+    .glass {
+      background: rgba(10, 17, 32, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col lg:flex-row overflow-x-hidden">
+
+  <video id="source-video" class="hidden" playsinline muted></video>
+
+  <!-- LEFT / CENTER CLINICAL TELEMETRY CANVAS -->
+  <main class="flex-1 flex flex-col items-center justify-center p-4 gap-3 min-h-[65vh]">
+    <header class="w-full max-w-5xl glass rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 flex items-center justify-center text-slate-950 font-extrabold text-xs shadow-lg shadow-emerald-500/20">
+          rPPG
+        </div>
+        <div>
+          <div class="text-sm font-bold tracking-tight text-white leading-tight">Optical Cardiorespiratory Telemetry</div>
+          <div class="text-[11px] font-mono text-slate-400">POS + CHROM Hybrid &bull; 4th-Order Butterworth &bull; YCbCr Skin ROI</div>
+        </div>
+      </div>
+      <span id="status-pill" class="px-3 py-1 rounded-full text-xs font-mono border bg-sky-500/15 text-sky-300 border-sky-400/40">
+        Initializing...
+      </span>
+    </header>
+
+    <div class="w-full max-w-5xl flex justify-center">
+      <canvas id="output-canvas" class="max-w-full max-h-[82vh] w-auto h-auto rounded-2xl border border-slate-800 shadow-2xl shadow-sky-950/50"></canvas>
+    </div>
+
+    <div id="recorded-box" class="hidden w-full max-w-4xl glass rounded-2xl p-4 space-y-3 border border-emerald-400/40">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold text-emerald-300">Video Export Ready!</h2>
+          <p class="text-xs text-slate-400">Composite rPPG video with skin ROI overlays, pulse waveform, and FFT spectrum.</p>
+        </div>
+        <a id="btn-download" href="#" download="rppg-heart-rate-landscape.webm" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+          Download .webm
+        </a>
+      </div>
+      <video id="recorded-video" controls class="w-full rounded-xl border border-slate-800 bg-black"></video>
+    </div>
+  </main>
+
+  <!-- RIGHT CLINICAL CONSOLE -->
+  <aside class="w-full lg:w-[390px] glass lg:border-l border-t lg:border-t-0 border-slate-800 p-4 flex flex-col gap-3.5">
+
+    <!-- Input Controls -->
+    <section class="rounded-2xl bg-slate-900/65 border border-slate-800 p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h1 class="text-xs font-bold uppercase tracking-wider text-slate-300">Acquisition Source</h1>
+        <span id="stat-pixels" class="text-[11px] font-mono text-sky-400">0 px</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-webcam" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+          Start Webcam
+        </button>
+        <button id="btn-demo-mode" class="px-3.5 py-2 rounded-xl bg-sky-500/20 text-sky-200 font-semibold text-xs border border-sky-400/50 transition">
+          Standby (Zero)
+        </button>
+      </div>
+
+      <label class="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-slate-950/70 hover:bg-slate-800 border border-dashed border-slate-600 cursor-pointer text-xs font-semibold text-slate-200 transition">
+        <span>Upload Phone Video (.mp4 / .mov / .webm)</span>
+        <input id="input-video-file" type="file" accept="video/*" class="hidden" />
+      </label>
+
+      <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none pt-0.5">
+        <input id="chk-mirror" type="checkbox" checked class="accent-emerald-400 rounded" />
+        <span>Mirror live webcam horizontally</span>
+      </label>
+    </section>
+
+    <!-- Clinical Biometrics Panel -->
+    <section class="rounded-2xl bg-slate-900/75 border border-slate-800 p-3.5 space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Biometric Readout</span>
+        <span id="stat-quality" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-800 text-slate-300 border border-slate-700">NO SUBJECT</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5">
+          <div class="text-[10px] uppercase text-slate-400">Heart Rate</div>
+          <div id="stat-bpm" class="text-lg font-mono font-bold text-emerald-400">0 BPM</div>
+        </div>
+        <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5">
+          <div class="text-[10px] uppercase text-slate-400">HRV (RMSSD)</div>
+          <div id="stat-hrv" class="text-lg font-mono font-bold text-sky-400">0 ms</div>
+        </div>
+        <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5">
+          <div class="text-[10px] uppercase text-slate-400">Respiration</div>
+          <div id="stat-resp" class="text-lg font-mono font-bold text-purple-400">0 /min</div>
+        </div>
+        <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5">
+          <div class="text-[10px] uppercase text-slate-400">Signal SNR</div>
+          <div id="stat-snr" class="text-lg font-mono font-bold text-amber-300">0.0 dB</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="text-slate-400">Signal Confidence</span>
+          <span id="conf-pct" class="font-mono font-bold text-emerald-400">0%</span>
+        </div>
+        <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="conf-bar" class="h-full rounded-full bg-gradient-to-r from-amber-400 via-sky-400 to-emerald-400 transition-all duration-300" style="width: 0%;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Export & Validation Controls -->
+    <section class="rounded-2xl bg-slate-900/65 border border-slate-800 p-3.5 space-y-2.5">
+      <div class="text-xs font-bold uppercase tracking-wider text-slate-300">Clinical Validation &amp; Export</div>
+      <div>
+        <label for="select-format" class="block text-[11px] text-slate-400 mb-1">Video Format</label>
+        <select id="select-format" class="w-full bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-xl px-3 py-2 outline-none">
+          <option value="landscape" selected>1280x720 (16:9 Desktop)</option>
+          <option value="mobile916">1080x1920 (9:16 Mobile Reels)</option>
+        </select>
+      </div>
+      <div>
+        <label for="input-ref-bpm" class="block text-[11px] text-slate-400 mb-1">Reference Watch/Oximeter BPM (Optional)</label>
+        <input id="input-ref-bpm" type="text" placeholder="e.g. 74" class="w-full bg-slate-950/70 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-sky-400" />
+      </div>
+      <div class="grid grid-cols-1 gap-2 pt-1">
+        <button id="btn-record" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-400 hover:brightness-110 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition">
+          Record LinkedIn Video (.webm)
+        </button>
+        <button id="btn-export-csv" class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700 transition">
+          Export Session Telemetry (CSV)
+        </button>
+      </div>
+    </section>
+
+    <!-- Best-Practice Acquisition Checklist -->
+    <section class="rounded-2xl bg-slate-900/45 border border-slate-800/80 p-3 text-[11px] text-slate-400 space-y-1">
+      <div class="font-bold text-sky-300 text-xs">Clinical Acquisition Protocol</div>
+      <div>&bull; Keep even frontal light; avoid strong backlighting or flickering bulbs.</div>
+      <div>&bull; Fast-lock engages within ~1.8s and sharpens over 6s.</div>
+      <div>&bull; Standby mode and empty frames stay strictly at 0.</div>
+    </section>
+  </aside>
+
+  <script src="js/rppg-engine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

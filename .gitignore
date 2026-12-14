@@ -1,0 +1,17 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Python / Temporary Artifacts
+__pycache__/
+*.pyc
+*.log
+
+# Recorded Video Exports
+*.webm
+*.mp4
+*.mov
+!assets/*.png
